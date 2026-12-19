@@ -1,0 +1,37 @@
+name: global-report
+
+services:
+  global-report:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: global-report-app
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-5001}:5001"
+    env_file:
+      - .env
+    environment:
+      APP_DATA_DIR: /app/data
+      APP_LOG_DIR: /app/logs
+      STATIC_DIR: /app/static
+    volumes:
+      - global_report_data:/app/data
+      - ./logs:/app/logs
+      - /srv/mailflow-allow:/srv/mailflow-allow:ro
+    networks:
+      - mailflow_shared
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/api/health', timeout=3)\""]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  global_report_data:
+
+networks:
+  mailflow_shared:
+    external: true
+    name: mailflow-jm_internal
