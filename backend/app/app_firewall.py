@@ -148,16 +148,36 @@ def ip_allowed(ip_s: str) -> bool:
     return False
 
 
+_TRUSTED_PROXY_HOST = (os.environ.get("TRUSTED_PROXY_HOST") or "aura-https-proxy").strip()
+_proxy_ip_ts = 0.0
+_proxy_ip_set: frozenset[str] = frozenset()
+
+
+def _trusted_proxy_ips() -> frozenset[str]:
+    global _proxy_ip_ts, _proxy_ip_set
+    now = time.monotonic()
+    if now - _proxy_ip_ts < 30.0 and _proxy_ip_set:
+        return _proxy_ip_set
+    ips: set[str] = set()
+    if _TRUSTED_PROXY_HOST:
+        try:
+            for info in socket.getaddrinfo(_TRUSTED_PROXY_HOST, None):
+                if info[4][0]:
+                    ips.add(str(info[4][0]).split("%")[0])
+        except OSError:
+            pass
+    _proxy_ip_set = frozenset(ips)
+    _proxy_ip_ts = now
+    return _proxy_ip_set
+
+
 async def firewall_middleware(request: Request, call_next):
-    peer_ip = (request.client.host if request.client else "").strip()
-    try:
-        _pip = ipaddress.ip_address(peer_ip.split("%")[0].strip("[]"))
-        if _pip.is_private or _pip.is_loopback:
-            _xff = (request.headers.get("x-forwarded-for") or request.headers.get("x-real-ip") or "").strip()
-            if _xff:
-                peer_ip = _xff.split(",")[-1].strip()
-    except ValueError:
-        pass
+    raw_peer = (request.client.host if request.client else "").strip().replace("::ffff:", "").split("%")[0].strip("[]")
+    peer_ip = raw_peer
+    if raw_peer in _trusted_proxy_ips():
+        _xff = (request.headers.get("x-forwarded-for") or request.headers.get("x-real-ip") or "").strip()
+        if _xff:
+            peer_ip = _xff.split(",")[-1].strip()
     if ip_allowed(peer_ip):
         return await call_next(request)
     path = request.url.path or "/"
